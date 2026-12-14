@@ -326,7 +326,7 @@ void main(){float d=texture2D(tDepth,vUv).r;vec4 w=uInvVP*vec4(vUv*2.-1.,d*2.-1.
   for(int k=0;k<4;k++){vec3 v=uLamp[k].xyz-p;L+=vec3(1.,.5,.16)*uLamp[k].w/(dot(v,v)+.3)*.35;}
   acc+=T*L*dn*dt;T*=exp(-dn*dt*1.2);t+=dt;}
  gl_FragColor=vec4(acc,T);}`;
-const COMP_FS=COMMON+`uniform sampler2D tScene,tDepth,tMirror,tSim,tVol,tMask;uniform mat4 uInvVP;uniform vec3 uCamPos;uniform vec4 uSimRect;uniform vec2 uRes;uniform float uRefl,uSkyI;uniform vec4 uOpen[6];varying vec2 vUv;
+const COMP_FS=COMMON+`uniform sampler2D tScene,tDepth,tMirror,tSim,tVol,tMask;uniform mat4 uInvVP;uniform vec3 uCamPos;uniform vec4 uSimRect;uniform vec2 uRes;uniform float uRefl,uSkyI;uniform vec4 uOpen[6];uniform sampler2D tFoam;varying vec2 vUv;
 vec3 sky(vec3 rd){float y=rd.y;vec3 c=mix(vec3(1.,.58,.22)*2.5,vec3(.78,.6,.46)*1.6,smoothstep(-.05,.6,y));float az=atan(rd.x,rd.z);
  float tl=.15+.16*noise(vec3(az*7.,1.,0.))+.07*noise(vec3(az*23.,5.,0.));float lf=fbm(vec3(az*30.,y*30.,2.));float tree=smoothstep(tl+.05,tl-.03,y+(lf-.5)*.12);
  c=mix(c,vec3(.1,.13,.03)*(.5+2.2*lf)+vec3(1.,.6,.2)*pow(lf,3.)*1.3,tree);c+=uSunCol*pow(max(dot(rd,uSun),0.),300.)*.35;return c;}
@@ -347,20 +347,11 @@ void main(){float d=texture2D(tDepth,vUv).r;vec3 wp=wpos(vUv,d);vec3 rd=normaliz
    float sv=sunVis(hit);vec3 fd;vec3 fc=flash(hit,fd);vec3 murk=vec3(.075,.06,.03)*(.05+uSunCol*.07*sv+fc*.15);
    col=mix(refr*ab+murk*(1.-ab.g),refl,F);
    vec3 spec=uSunCol*sv*pow(max(dot(R,uSun),0.),900.)*22.+fc*pow(max(dot(n,normalize(fd-rd)),0.),400.)*5.;
-   // foam: persistent sim foam + shoreline + drifting scum, drawn as a bubble lattice
-   vec2 o3=e*3.5;float mk=(texture2D(tMask,su+vec2(o3.x,0.)).r+texture2D(tMask,su-vec2(o3.x,0.)).r+texture2D(tMask,su+vec2(0.,o3.y)).r+texture2D(tMask,su-vec2(0.,o3.y)).r)*.25;
-   float shore=max(smoothstep(.995,.5,texture2D(tMask,su).r),smoothstep(1.,.6,mk)*.85);vec2 fp=hit.xz+n.xz*.25+vec2(uTime*.006,uTime*.004);
-   float scum=smoothstep(.56,.74,fbm(vec3(fp*.25,3.)));
-   float amt=clamp(sC.b*1.5+shore*(.5+.45*fbm(vec3(fp*1.3,uTime*.1)))+scum*.45,0.,1.);
-   if(amt>.02){float lodf=1./(1.+tw*tw*.012);vec3 v1=vor(fp*13.),v2=vor(fp*31.+7.);
-    float nz=fbm(vec3(fp*2.6,uTime*.04));float cov=smoothstep(1.-amt,1.15-amt,nz*.75+.25*amt+.12);
-    float lat=smoothstep(.17,.03,v1.y)*.75+smoothstep(.2,.04,v2.y)*.55*lodf;
-    float dome=smoothstep(.5,.05,v2.x)*.3+smoothstep(.45,0.,v1.x)*.25;
-    float wv=cov*mix(clamp(lat*1.15,0.,1.),clamp(.58+lat*.45+dome,0.,1.),smoothstep(.25,.85,cov));
-    float bub=step(.8,v1.z)*smoothstep(.035,.005,abs(v1.x-.17))*clamp(amt*3.-.3,0.,1.)*(1.-cov)*.4*lodf;
-    float cover=clamp(wv+bub,0.,1.);vec3 fl=vec3(.06,.05,.036)+uSunCol*sv*.085*(.6+.8*dome)+fc*.3;for(int i=0;i<6;i++){vec3 q=uOpen[i].xyz-hit;float d2=dot(q,q);fl+=vec3(1.,.66,.32)*uSkyI*uOpen[i].w*q.y*max(q.z,0.)/(d2*(d2+3.))*.45;}
-    col=mix(col+spec*(1.-cover),vec3(.92,.9,.82)*fl*(.75+.5*lat),cover);}
-   else col+=spec;}}}
+   // milky film under the real bubble geometry
+   vec2 fp=hit.xz+n.xz*.2;float fdn=texture2D(tFoam,su+n.xz*.004).r;
+   float amt=clamp(fdn*(.5+.9*fbm(vec3(fp*2.2,uTime*.04)))+sC.b*1.3,0.,1.);float film=smoothstep(.12,.85,amt)*.5;
+   vec3 fl=vec3(.06,.05,.036)+uSunCol*sv*.085+fc*.3;for(int i=0;i<6;i++){vec3 q=uOpen[i].xyz-hit;float d2=dot(q,q);fl+=vec3(1.,.66,.32)*uSkyI*uOpen[i].w*q.y*max(q.z,0.)/(d2*(d2+3.))*.45;}
+   col=mix(col+spec*(1.-film),vec3(.8,.78,.7)*fl*(.85+.3*noise(vec3(fp*30.,1.))),film);}}}
  vec2 px=1./uRes;vec4 v=texture2D(tVol,vUv)*.16;float ra=ign(gl_FragCoord.xy)*6.283;for(int i=0;i<12;i++){float fi=float(i);float rr=sqrt((fi+.5)/12.)*7.;v+=texture2D(tVol,vUv+px*rr*vec2(cos(ra+fi*2.4),sin(ra+fi*2.4)))*.07;}
  gl_FragColor=vec4(col*v.a+v.rgb,1.);}`;
 const DOWN_FS=`uniform sampler2D tSrc;uniform vec2 uTexel;varying vec2 vUv;void main(){vec2 t=uTexel;vec3 c=texture2D(tSrc,vUv).rgb*4.+texture2D(tSrc,vUv+t).rgb+texture2D(tSrc,vUv-t).rgb+texture2D(tSrc,vUv+vec2(t.x,-t.y)).rgb+texture2D(tSrc,vUv+vec2(-t.x,t.y)).rgb;gl_FragColor=vec4(min(c/8.,vec3(40.)),1.);}`;
@@ -396,12 +387,40 @@ void main(){vec4 mv=viewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv
  float a=dust?pow(1.-age,2.)*smoothstep(0.,.08,age)*.11:(1.-age*.4)*.9;if(age>=1.)a=0.;
  gl_PointSize=clamp(uPx*sz/dist,1.,420.);vC=vec4(L*(dust?vec3(.8,.66,.52):vec3(.8,.9,1.)*3.),a*smoothstep(.1,.5,dist));}`;
 
+const BUB_VS=COMMON+`attribute vec4 aI,aJ;uniform sampler2D tSim;uniform vec4 uSimRect;uniform float uPx;varying vec4 vS,vA;varying vec3 vP;
+void main(){vec3 c=aI.xyz;float r=aI.w,t=uTime-aJ.y;if(t<0.||t>aJ.z){gl_Position=vec4(2.,2.,2.,1.);return;}
+ vec2 su=(c.xz-uSimRect.xy)*uSimRect.zw,e=vec2(1./512.,1./384.);
+ float hl=texture2D(tSim,su-vec2(e.x,0.)).r,hr=texture2D(tSim,su+vec2(e.x,0.)).r,hd=texture2D(tSim,su-vec2(0.,e.y)).r,hu=texture2D(tSim,su+vec2(0.,e.y)).r;
+ c.xz+=clamp(vec2(hl-hr,hd-hu)*1.2,-.03,.03)+vec2(sin(uTime*.11+aJ.x*40.),cos(uTime*.09+aJ.x*23.))*.005;c.y+=clamp((hl+hr+hd+hu)*.1,-.4,.6)*r;
+ r*=smoothstep(0.,.12,t)*(1.+.03*sin(uTime*1.7+aJ.x*90.));
+ vec3 tc=c-cameraPosition;float d=length(tc),px=uPx*r/max(d,.05),a=1.;if(px<.8){a=px*px/.64;r*=.8/max(px,1e-3);}
+ vec3 f=tc/d,rt=normalize(cross(f,abs(f.y)>.99?vec3(1.,0.,0.):vec3(0.,1.,0.))),up=cross(rt,f);vP=c+(rt*position.x+up*position.y)*r*1.4;
+ vS=vec4(c,r);vA=vec4(a,aJ.w,aJ.x,0.);gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`;
+const BUB_FS=COMMON+PLIGHT+`uniform sampler2D tDepth,tVol;uniform vec2 uRes;uniform mat4 uVP;uniform vec4 uOpen[6];uniform float uSkyI;varying vec4 vS,vA;varying vec3 vP;
+vec3 env(vec3 p,vec3 d){vec3 c=vec3(.085,.058,.03)*(.55+.45*d.y);
+ if(d.z>.02){float t=(11.3-p.z)/d.z;vec2 h=p.xy+d.xy*t;float wx=mod(h.x+18.,6.)-3.;float m=step(abs(h.x),17.9)*smoothstep(1.45,1.3,abs(wx))*smoothstep(1.7,1.9,h.y)*smoothstep(8.3,7.9,h.y+.35*wx*wx);
+  float bars=smoothstep(.02,.07,abs(fract(h.x*1.6)-.5))*smoothstep(.02,.07,abs(fract(h.y*1.1)-.5));c+=uSunCol*.05*m*(.2+.8*bars);}
+ if(d.y>.05){float t=(12.-p.y)/d.y;vec2 h=p.xz+d.xz*t;float m=(step(abs(h.x-2.5),2.2)+step(abs(h.x-12.5),2.2)+step(abs(h.x+12.5),2.4))*step(abs(h.y-1.4),4.2);c+=vec3(1.,.72,.42)*.16*min(m,1.);}
+ return c;}
+void main(){vec3 ro=cameraPosition,rd=normalize(vP-ro),oc=ro-vS.xyz;float r=vS.w,b=dot(oc,rd),h=b*b-dot(oc,oc)+r*r;if(h<0.)discard;h=sqrt(h);float t=-b-h;if(t<.03)discard;
+ vec3 p=ro+rd*t;if(p.y<0.)discard;vec4 cp=uVP*vec4(p,1.);float z=cp.z/cp.w*.5+.5;vec2 uv=gl_FragCoord.xy/uRes;if(z>texture2D(tDepth,uv).r)discard;
+ gl_FragDepth=vA.x<.999?.99999:z;
+ vec3 n=(p-vS.xyz)/r,V=-rd,R=reflect(rd,n),p2=ro+rd*(-b+h),n2=(vS.xyz-p2)/r,R2=reflect(rd,n2);float nv=max(dot(n,V),0.),F=.07+.93*pow(1.-nv,4.),w=vA.y,sv=sunVis(p);
+ float th=1.-n.y*.5+.4*noise(n*2.4+vA.z*31.+uTime*.12);vec3 ir=.55+.45*cos(6.2832*(th*1.6+vec3(0.,.33,.67)));
+ vec3 refl=(env(p,R)*F+env(p2,R2)*.1*(1.-F))*mix(vec3(1.),ir*1.5,.45*(1.-w));
+ float sp=min(pow(max(dot(R,uSun),0.),700.)*F*2.2+pow(max(dot(R2,uSun),0.),300.)*2.2*.02,.45)*vA.x;
+ vec3 dif=uSunCol*sv*max(dot(n,uSun)*.6+.4,0.)*.026+vec3(.014,.01,.006)*(.7+.3*n.y);
+ for(int i=0;i<6;i++){vec3 q=uOpen[i].xyz-p;float d2=dot(q,q);vec3 l=q*inversesqrt(d2);dif+=vec3(1.,.66,.32)*uSkyI*uOpen[i].w*max(dot(n,l)*.6+.4,0.)*max(l.z,0.)/(d2+3.)*.6;}
+ dif+=plight(p)*1.2;float occ=.55+.45*smoothstep(-.2,.8,n.y);
+ float al=clamp(w*.94+F*.3*(1.-w),0.,1.)*vA.x;vec3 col=(vec3(.74,.68,.56)*dif*occ*w+refl+uSunCol*sp*sv)*vA.x;
+ vec4 v=texture2D(tVol,uv);gl_FragColor=vec4(col*v.a+v.rgb*al,al);}`;
+
 /* ---------- uniforms / targets ---------- */
 const perp=new V3(0,0,1).cross(SUN).normalize(),perp2=SUN.clone().cross(perp);
 const U={uTime:{value:0},uSun:{value:SUN},uSunCol:{value:new V3(1,.6,.24).multiplyScalar(10)},uSunMap:{value:null},uSunVP:{value:new THREE.Matrix4()},uSunT:{value:perp},uSunB:{value:perp2},
  uFlPos:{value:new V3()},uFlDir:{value:new V3(0,0,-1)},uFlCol:{value:new V3(1,.84,.6).multiplyScalar(5.5)},uFlOn:{value:0},uFlMap:{value:null},uFlVP:{value:new THREE.Matrix4()},
  uLamp:{value:LAMPS.map(l=>new THREE.Vector4(l[0],l[1],l[2],2.2))},uPass:{value:0},uCamPos:{value:new V3()},tSim:{value:null},tMask:{value:null},
- uOpen:{value:OPEN.map(o=>new THREE.Vector4(o[0],5,o[1],o[2]))},uLand:{value:OPEN.map(o=>{const l=land(o);return new V3(l[0],.05,l[1])})},uBounce:{value:1.4},uSkyI:{value:2.2},uAlb:{value:null},uNrm:{value:null},tDecal:{value:null},uWin:{value:[new THREE.Vector4(-10.5,2.3,-17.6,11),new THREE.Vector4(5.5,2.3,-17.6,11),new THREE.Vector4(14,2.3,-17.6,11)]},uPOM:{value:1},uSimRect:{value:new THREE.Vector4(-20,-15,1/40,1/30)},
+ uOpen:{value:OPEN.map(o=>new THREE.Vector4(o[0],5,o[1],o[2]))},uLand:{value:OPEN.map(o=>{const l=land(o);return new V3(l[0],.05,l[1])})},uBounce:{value:1.4},uSkyI:{value:2.2},uAlb:{value:null},uNrm:{value:null},tDecal:{value:null},tFoam:{value:null},uVP:{value:new THREE.Matrix4()},uWin:{value:[new THREE.Vector4(-10.5,2.3,-17.6,11),new THREE.Vector4(5.5,2.3,-17.6,11),new THREE.Vector4(14,2.3,-17.6,11)]},uPOM:{value:1},uSimRect:{value:new THREE.Vector4(-20,-15,1/40,1/30)},
  uDrop:{value:Array.from({length:8},()=>new THREE.Vector4())},uAdd:{value:0},tDepth:{value:null},uInvVP:{value:new THREE.Matrix4()},uPrevVP:{value:new THREE.Matrix4()},uFog:{value:1},uShaft:{value:1},uFrame:{value:0},
  tScene:{value:null},tMirror:{value:null},tVol:{value:null},uRes:{value:new THREE.Vector2(1,1)},uRefl:{value:1},tSrc:{value:null},uTexel:{value:new THREE.Vector2()},
  tHDR:{value:null},tHalf:{value:null},tQ:{value:null},tBloom:{value:null},uExposure:{value:1},uLens:{value:.6},uMB:{value:1},uDof:{value:1},uNear:{value:.05},uFar:{value:120},uPx:{value:900},uDust:{value:1},uWake:{value:Array.from({length:8},()=>new THREE.Vector4(0,-50,0,99))},uWakeV:{value:Array.from({length:8},()=>new V3())}};
@@ -410,7 +429,7 @@ const mkRT=(w,h,o={})=>new THREE.WebGLRenderTarget(w,h,{type:HF,minFilter:THREE.
 const withDepth=(rt,w,h)=>{rt.depthTexture=new THREE.DepthTexture(w,h);rt.depthTexture.type=THREE.UnsignedIntType;return rt};
 const SUNRES=renderer.capabilities.maxTextureSize>=8192?4096:2048;
 const rtSun=withDepth(new THREE.WebGLRenderTarget(SUNRES,SUNRES,{depthBuffer:true}),SUNRES,SUNRES),rtFl=withDepth(new THREE.WebGLRenderTarget(1024,1024,{depthBuffer:true}),1024,1024);
-const rtScene=withDepth(mkRT(2,2,{depthBuffer:true}),2,2),rtMirror=mkRT(2,2,{depthBuffer:true}),rtVol=mkRT(2,2),rtHDR=mkRT(2,2);
+const rtScene=withDepth(mkRT(2,2,{depthBuffer:true}),2,2),rtMirror=mkRT(2,2,{depthBuffer:true}),rtVol=mkRT(2,2),rtHDR=mkRT(2,2,{depthBuffer:true});
 const pyr=[0,1,2,3,4].map(()=>mkRT(2,2));
 let simA=mkRT(512,384),simB=mkRT(512,384);
 {const d=new Uint8Array(512*384*4);for(let j=0;j<384;j++)for(let i=0;i<512;i++){const x=-20+(i+.5)/512*40,z=-15+(j+.5)/384*30;let w=groundY(x,z)>-.04?0:255;if(w)for(const c of COL)if(c[2]>.45&&Math.hypot(x-c[0],z-c[1])<c[2]-.05){w=0;break}d.fill(w,(j*512+i)*4,(j*512+i)*4+4)}
@@ -442,27 +461,73 @@ function emit(x,y,z,vx,vy,vz,type,life,size){const i=pi;pi=(pi+1)%NP;pp.set([x,y
 function burst(x,y,z,n,type,pw=1){for(let i=0;i<n;i++){const a=rnd()*6.28,s=rnd();if(type)emit(x+Math.cos(a)*.1,y,z+Math.sin(a)*.1,Math.cos(a)*s*1.4*pw,(1.2+rnd()*2.6)*pw,Math.sin(a)*s*1.4*pw,1,.9,.012+rnd()*.02);
  else emit(x+Math.cos(a)*.15,y+rnd()*.1,z+Math.sin(a)*.15,Math.cos(a)*s*.5,.1+rnd()*.3,Math.sin(a)*s*.5,0,2.2+rnd()*2,.6+rnd()*.8)}}
 const drops=[];const ripple=(x,z,r,s)=>{if(drops.length<8)drops.push([x+20,z+15,r,s])};
+// ---------- foam: where it gathers (shore, corners, drifting scum) and the bubbles themselves ----------
+const h2=(i,j)=>{const n=Math.sin(i*127.1+j*311.7)*43758.5453;return n-Math.floor(n)},vn=(x,z)=>{const i=Math.floor(x),j=Math.floor(z);let u=x-i,v=z-j;u=u*u*(3-2*u);v=v*v*(3-2*v);return(h2(i,j)*(1-u)+h2(i+1,j)*u)*(1-v)+(h2(i,j+1)*(1-u)+h2(i+1,j+1)*u)*v},
+ fb2=(x,z)=>vn(x,z)*.55+vn(x*2.1+7,z*2.1+3)*.3+vn(x*4.3+1,z*4.3+9)*.15,isWet=(x,z)=>Math.abs(x)<19.9&&Math.abs(z)<11.2&&groundY(x,z)<-.04;
+function foamD(x,z){if(!isWet(x,z))return 0;let dm=.6;for(let a=0;a<8;a++){const cx=Math.cos(a*.7854),cz=Math.sin(a*.7854);for(const r of[.1,.25,.42,.6])if(r<dm&&!isWet(x+cx*r,z+cz*r)){dm=r;break}}
+ for(const c of COL){const d=Math.hypot(x-c[0],z-c[1])-c[2];if(d<0)return 0;if(d<dm)dm=d}
+ const sh=1-dm/.6,sc=Math.max(0,fb2(x*.21+3,z*.21)-.56)*3.2,wd=clamp((-11-x)/6,0,1);return Math.min(1,sh*sh*(.2+1.2*fb2(x*.9,z*.9))+sc*(.5+wd)+wd*.25*fb2(x*.5+9,z*.5))}
+const FW=320,FH=240,FD=new Uint8Array(FW*FH);for(let j=0;j<FH;j++)for(let i=0;i<FW;i++)FD[j*FW+i]=255*foamD(-20+(i+.5)/FW*40,-15+(j+.5)/FH*30);
+{const t=new THREE.DataTexture(FD,FW,FH,THREE.RedFormat);t.minFilter=t.magFilter=THREE.LinearFilter;t.needsUpdate=true;U.tFoam.value=t}
+const fSamp=(x,z)=>{const u=(x+20)/40*FW-.5,v=(z+15)/30*FH-.5,i=clamp(Math.floor(u),0,FW-2),j=clamp(Math.floor(v),0,FH-2),a=u-i,b=v-j;return((FD[j*FW+i]*(1-a)+FD[j*FW+i+1]*a)*(1-b)+(FD[(j+1)*FW+i]*(1-a)+FD[(j+1)*FW+i+1]*a)*b)/255};
+const gss=()=>Math.sqrt(-2*Math.log(1-rnd()*.999));
+const bubMat=new THREE.ShaderMaterial({vertexShader:BUB_VS,fragmentShader:BUB_FS,uniforms:U,transparent:true,depthTest:true,depthWrite:true,side:THREE.DoubleSide,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor});
+function bubMesh(I,J,dyn){const g=new THREE.InstancedBufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute([-1,-1,0,1,-1,0,1,1,0,-1,-1,0,1,1,0,-1,1,0],3));
+ const a=new THREE.InstancedBufferAttribute(I,4),b=new THREE.InstancedBufferAttribute(J,4);if(dyn){a.setUsage(THREE.DynamicDrawUsage);b.setUsage(THREE.DynamicDrawUsage)}g.setAttribute('aI',a);g.setAttribute('aJ',b);g.instanceCount=I.length/4;
+ const m=new THREE.Mesh(g,bubMat);m.frustumCulled=false;m.renderOrder=-1;pScene.add(m);return g}
+const NB=96000;let nBub=0;{const I=new Float32Array(NB*4),J=new Float32Array(NB*4);
+ for(let k=0;k<700000&&nBub<NB;k++){const x=-17+rnd()*34,z=-7.6+rnd()*15.4,d=fSamp(x,z);if(rnd()>d*d*1.6)continue;const m=8+Math.floor(d*80*rnd()),sp=.02+.075*d*rnd();
+  for(let q=0;q<m&&nBub<NB;q++){const a=rnd()*6.283,rr=sp*gss()*.7,bx=x+Math.cos(a)*rr,bz=z+Math.sin(a)*rr;if(!isWet(bx,bz))continue;
+   const u=rnd(),big=rnd()<.04,r=big?.016+.03*rnd():.003+.012*u*u*u,core=Math.exp(-rr*rr/(sp*sp)),up=rnd()<d*core*.55?r*(.9+rnd()*1.3):0,i=nBub*4;
+   I[i]=bx;I[i+1]=r*.3+up;I[i+2]=bz;I[i+3]=r;J[i]=rnd();J[i+1]=-1e4;J[i+2]=1e9;J[i+3]=big?.04:clamp(d*core*1.4+rnd()*.35-.2,0,1);nBub++}}
+ bubMesh(I.subarray(0,nBub*4),J.subarray(0,nBub*4),false)}
+const ND=6000,DI=new Float32Array(ND*4),DJ=new Float32Array(ND*4).fill(-1e5);let di=0,dDirty=false;const dynG=bubMesh(DI,DJ,true);
+function foamAt(x,z,n,sp){for(let k=0;k<n;k++){const a=rnd()*6.283,rr=sp*gss()*.6,bx=x+Math.cos(a)*rr,bz=z+Math.sin(a)*rr;if(!isWet(bx,bz))continue;const u=rnd(),r=rnd()<.07?.014+.024*rnd():.003+.011*u*u,i=di*4;di=(di+1)%ND;
+  DI[i]=bx;DI[i+1]=r*.3+(rnd()<.2?r:0);DI[i+2]=bz;DI[i+3]=r;DJ[i]=rnd();DJ[i+1]=time+rnd()*.3;DJ[i+2]=(1.5+20*Math.pow(rnd(),2.5))*(r>.012?.5:1);DJ[i+3]=clamp(.8-rr/sp*.5+rnd()*.2,0,.9)}dDirty=true}
+
 
 /* ---------- audio ---------- */
-let AC,master,rev,nb;
+let AC,master,rev,revG,nb;const BANK={},aR=Math.random,aRR=(a,b)=>a+(b-a)*aR(),aPR=(a,b)=>a*Math.pow(b/a,Math.pow(aR(),1.6)),lastI={};
+function mkBuf(dur,fn){const sr=AC.sampleRate,n=Math.floor(dur*sr),b=AC.createBuffer(1,n,sr),d=b.getChannelData(0);fn(d,sr);let m=0;for(let i=0;i<n;i++)m=Math.max(m,Math.abs(d[i]));if(m>0)for(let i=0;i<n;i++)d[i]*=.9/m;return b}
+// one air bubble ringing under water: Minnaert frequency 3.26/r, radiation + thermal damping, pitch rising as it nears the surface
+function bubble(d,sr,t0,r,amp,rise){const f=3.26/r,dm=.13/r+.0072*Math.pow(r,-1.5),i0=Math.floor(t0*sr),n=Math.min(d.length-i0,Math.floor(sr*Math.min(.3,8/dm)));let ph=0;
+ for(let i=0;i<n;i++){const t=i/sr;ph+=6.2832*f*(1+rise*dm*t)/sr;d[i0+i]+=amp*Math.sin(ph)*Math.exp(-dm*t)*Math.min(1,i/(sr*.0004))}}
+function nz(d,sr,t0,dur,f,q,amp,att,dec){let lo=0,bd=0;const i0=Math.floor(t0*sr),n=Math.min(d.length-i0,Math.floor(dur*sr)),g=2*Math.sin(Math.PI*Math.min(f,sr*.2)/sr);for(let i=0;i<n;i++){const t=i/sr,hi=aR()*2-1-lo-bd/q;bd+=g*hi;lo+=g*bd;d[i0+i]+=bd*amp*Math.min(1,t/att)*Math.exp(-Math.max(0,t-att)/dec)}}
+function mode(d,sr,t0,f,dec,amp){const i0=Math.floor(t0*sr),n=Math.min(d.length-i0,Math.floor(dec*7*sr));for(let i=0;i<n;i++){const t=i/sr;d[i0+i]+=amp*Math.sin(6.2832*f*t)*Math.exp(-t/dec)}}
+function mkBank(){const N=(n,f)=>Array.from({length:n},f);
+ BANK.drip=N(8,()=>mkBuf(.4,(d,sr)=>{bubble(d,sr,.004,aRR(.0016,.0042),1,aRR(.08,.2));nz(d,sr,0,.012,5000,1.2,.22,.0005,.003);const k=Math.floor(aRR(0,3.5));for(let i=0;i<k;i++)bubble(d,sr,aRR(.02,.16),aPR(.0006,.002),aRR(.1,.35),.1)}));
+ BANK.wade=N(7,()=>mkBuf(1.2,(d,sr)=>{nz(d,sr,0,.55,aRR(240,400),.7,.8,.06,.17);nz(d,sr,.03,.45,aRR(900,1500),.8,.3,.05,.11);const n=Math.floor(aRR(80,140));for(let i=0;i<n;i++){const t=.02+.8*Math.pow(aR(),1.8),r=aPR(.0007,.006);bubble(d,sr,t,r,Math.pow(r/.006,1.2)*aRR(.3,1)*(1-t*.7),aRR(0,.15))}}));
+ BANK.plunk=N(4,()=>mkBuf(1,(d,sr)=>{nz(d,sr,0,.03,2600,.8,.6,.001,.008);bubble(d,sr,.012,aRR(.006,.011),1.3,aRR(.1,.3));bubble(d,sr,.03,aRR(.003,.006),.6,.15);const n=Math.floor(aRR(25,50));for(let i=0;i<n;i++){const t=.03+.65*Math.pow(aR(),2),r=aPR(.0006,.004);bubble(d,sr,t,r,Math.pow(r/.004,1.2)*aRR(.15,.6),aRR(0,.15))}}));
+ BANK.step=N(8,()=>mkBuf(.42,(d,sr)=>{const f=aRR(75,115);mode(d,sr,0,f,.03,1);mode(d,sr,0,f*2.3,.018,.45);mode(d,sr,0,aRR(380,520),.008,.3);nz(d,sr,0,.03,aRR(1800,3200),1,.5,.0006,.005);
+  const tt=aRR(.085,.13);nz(d,sr,tt,.12,aRR(1200,2200),.9,.28,.012,.028);mode(d,sr,tt,aRR(140,190),.02,.3);const g=Math.floor(aRR(2,7));for(let i=0;i<g;i++)nz(d,sr,tt+aRR(0,.09),.01,aRR(3500,7000),3,aRR(.05,.2),.0004,.002)}))}
+function playB(k,gain,pan=0,rate=1,wet=.5,lp=0){const a=BANK[k];if(!AC||!a)return;let i=Math.floor(aR()*a.length);if(i===lastI[k])i=(i+1)%a.length;lastI[k]=i;const s=AC.createBufferSource();s.buffer=a[i];s.playbackRate.value=rate*aRR(.94,1.07);
+ const g=AC.createGain();g.gain.value=gain;const p=AC.createStereoPanner();p.pan.value=pan;let o=s;if(lp){const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=lp;s.connect(f);o=f}o.connect(g);g.connect(p);p.connect(master);const w=AC.createGain();w.gain.value=wet;p.connect(w);w.connect(rev);s.start()}
 function initAudio(){if(AC)return;try{AC=new(window.AudioContext||window.webkitAudioContext)()}catch(e){return}master=AC.createGain();master.gain.value=S.sound?.9:0;master.connect(AC.destination);
- const len=AC.sampleRate*3.4,ir=AC.createBuffer(2,len,AC.sampleRate);for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.4)}
- rev=AC.createConvolver();rev.buffer=ir;const rg=AC.createGain();rg.gain.value=.5;rev.connect(rg);rg.connect(master);
- nb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);{const d=nb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
- for(const[f,q,g]of[[160,.4,.3],[520,1.2,.035]]){const a=AC.createBufferSource();a.buffer=nb;a.loop=true;const lp=AC.createBiquadFilter();lp.type=f<200?'lowpass':'bandpass';lp.frequency.value=f;lp.Q.value=q;const ag=AC.createGain();ag.gain.value=g;a.connect(lp);lp.connect(ag);ag.connect(master);ag.connect(rev);a.start()}}
+ const sr=AC.sampleRate,len=Math.floor(sr*4.4),ir=AC.createBuffer(2,len,sr);
+ for(let c=0;c<2;c++){const d=ir.getChannelData(c);let lp=0;for(let i=0;i<len;i++){const t=i/len,k=.04+.8*Math.pow(1-t,3.5);lp+=k*(aR()*2-1-lp);d[i]=lp*Math.pow(1-t,2.6)*Math.min(1,i/(sr*.015))*(1.2+2.5*t)}
+  for(const[tm,g]of[[.019,.55],[.034,-.42],[.055,.36],[.081,-.28],[.118,.22],[.163,-.15]])d[Math.floor((tm+c*.0037)*sr)]+=g}
+ rev=AC.createConvolver();rev.buffer=ir;revG=AC.createGain();revG.gain.value=.5;rev.connect(revG);revG.connect(master);
+ nb=AC.createBuffer(1,sr*6,sr);{const d=nb.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=aR()*2-1}
+ mkBank();
+ // room tone, wind through the broken glass, faint water movement
+ const bed=(type,f,q,g,lf,ld,pan)=>{const a=AC.createBufferSource();a.buffer=nb;a.loop=true;a.playbackRate.value=aRR(.7,1.3);const fl=AC.createBiquadFilter();fl.type=type;fl.frequency.value=f;fl.Q.value=q;const ag=AC.createGain();ag.gain.value=g;const p=AC.createStereoPanner();p.pan.value=pan;
+  if(lf){const o=AC.createOscillator(),og=AC.createGain();o.frequency.value=lf;og.gain.value=g*ld;o.connect(og);og.connect(ag.gain);o.start();const o2=AC.createOscillator(),og2=AC.createGain();o2.frequency.value=lf*.37;og2.gain.value=f*.25;o2.connect(og2);og2.connect(fl.frequency);o2.start()}
+  a.connect(fl);fl.connect(ag);ag.connect(p);p.connect(master);p.connect(rev);a.start(0,aR()*5)};
+ bed('lowpass',110,.3,.2,0,0,0);bed('bandpass',420,1.6,.028,.07,.8,-.5);bed('bandpass',640,2.2,.02,.045,.9,.6);bed('bandpass',1500,.8,.005,.21,.9,.2)}
 function spat(x,z){const dx=x-cam.position.x,dz=z-cam.position.z,d=Math.hypot(dx,dz);return[clamp((dx*Math.cos(pl.yaw)-dz*Math.sin(pl.yaw))/6,-1,1),1/(1+d*.22)]}
 function nHit(freq,q,dur,gain,type='bandpass',pan=0){if(!AC)return;const s=AC.createBufferSource();s.buffer=nb;s.playbackRate.value=.8+Math.random()*.4;const f=AC.createBiquadFilter();f.type=type;f.frequency.value=freq;f.Q.value=q;const g=AC.createGain(),t=AC.currentTime;g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);const p=AC.createStereoPanner();p.pan.value=pan;s.connect(f);f.connect(g);g.connect(p);p.connect(master);p.connect(rev);s.start(t,Math.random());s.stop(t+dur+.05)}
 function tone(f0,f1,dur,gain,pan=0,type='sine'){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain(),p=AC.createStereoPanner(),t=AC.currentTime;o.type=type;o.frequency.setValueAtTime(f0,t);o.frequency.exponentialRampToValueAtTime(f1,t+dur*.5);g.gain.setValueAtTime(gain,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);p.pan.value=pan;o.connect(g);g.connect(p);p.connect(master);p.connect(rev);o.start(t);o.stop(t+dur+.05)}
-const sfxStep=(wet,hard)=>{if(wet){nHit(900+Math.random()*600,.7,hard?.6:.32,hard?.5:.2);nHit(300,.8,.2,.12,'lowpass')}else{nHit(700+Math.random()*300,.8,.09,hard?.4:.16,'lowpass');tone(85,50,.09,hard?.3:.1)}};
-const sfxDrip=(x,z)=>{const[p,g]=spat(x,z),f=900+Math.random()*1100;tone(f,f*1.7,.16,.12*g,p)};
-const sfxSplash=(x,z,big)=>{const[p,g]=spat(x,z);nHit(1400,.6,big?.7:.3,(big?.6:.25)*g,'bandpass',p);tone(220,70,.25,.3*g,p)};
+const sfxStep=(wet,hard)=>{if(wet)playB('wade',hard?.75:.4,aRR(-.15,.15),hard?.9:1.08,.4);else playB('step',hard?.8:.42,aRR(-.12,.12),hard?.92:1,pl.z<-12.3?.2:.55)};
+const sfxDrip=(x,z)=>{const[p,g]=spat(x,z);playB('drip',.55*g,p,1,.9,2500+9000*g)};
+const sfxSplash=(x,z,big)=>{const[p,g]=spat(x,z);playB('plunk',(big?.9:.4)*g,p,big?1:1.3,.7)};
+
 
 /* ---------- player ---------- */
 const pl={x:18.5,y:.3,z:3.4,vx:0,vz:0,vy:0,yaw:0,pitch:-.03,ground:true,eye:1.66,visY:.3,bob:0,roll:0,land:0,landV:0,crouch:false,lastYaw:0};
 pl.yaw=PI/2+.2;pl.visY=.3;
 let wkT=0,wkI=0;const K={};let active=false,locked=false,drag=false,panelOpen=false,time=0,frame=0;
 const peb={p:new V3(),v:new V3(),on:false,wet:false};const fwd=new V3(),flDir=new V3(0,0,-1),tmp=new V3(),rightV=new V3(),upV=new V3();
-function step(hard){const wet=pl.y<-.1;if(wet){ripple(pl.x,pl.z,.3,hard?-.045:-.018);burst(pl.x,.03,pl.z,hard?16:4,1,hard?1:.5)}else burst(pl.x,pl.y+.04,pl.z,hard?12:3,0);sfxStep(wet,hard)}
+function step(hard){const wet=pl.y<-.1;if(wet){ripple(pl.x,pl.z,.3,hard?-.045:-.018);burst(pl.x,.03,pl.z,hard?16:4,1,hard?1:.5);foamAt(pl.x,pl.z,hard?90:26,.2)}else burst(pl.x,pl.y+.04,pl.z,hard?12:3,0);sfxStep(wet,hard)}
 function throwPebble(){cam.getWorldDirection(fwd);peb.p.copy(cam.position).addScaledVector(fwd,.4);peb.v.copy(fwd).multiplyScalar(11);peb.v.y+=2.2;peb.on=true;peb.wet=false;pebM.visible=true}
 function update(dt){
  const kx=(K.ArrowLeft?1:0)-(K.ArrowRight?1:0),ky=(K.ArrowUp?1:0)-(K.ArrowDown?1:0);pl.yaw+=kx*1.8*dt;pl.pitch=clamp(pl.pitch+ky*1.2*dt,-1.45,1.45);
@@ -499,7 +564,7 @@ function update(dt){
  // pebble
  if(peb.on){peb.v.y-=9.8*dt;if(peb.wet)peb.v.multiplyScalar(1-Math.min(1,5*dt));peb.p.addScaledVector(peb.v,dt);const gy=groundY(peb.p.x,peb.p.z);
   if(Math.abs(peb.p.x)>19.8){peb.v.x*=-.4;peb.p.x=clamp(peb.p.x,-19.8,19.8)}if(Math.abs(peb.p.z)>11.2){peb.v.z*=-.4;peb.p.z=clamp(peb.p.z,-11.2,11.2)}
-  if(!peb.wet&&peb.p.y<0&&gy<-.05){peb.wet=true;ripple(peb.p.x,peb.p.z,.2,-.045);burst(peb.p.x,.03,peb.p.z,10,1,.8);sfxSplash(peb.p.x,peb.p.z,true)}
+  if(!peb.wet&&peb.p.y<0&&gy<-.05){peb.wet=true;ripple(peb.p.x,peb.p.z,.2,-.045);burst(peb.p.x,.03,peb.p.z,10,1,.8);foamAt(peb.p.x,peb.p.z,130,.2);sfxSplash(peb.p.x,peb.p.z,true)}
   if(peb.p.y<gy+.03){peb.p.y=gy+.03;if(!peb.wet&&Math.abs(peb.v.y)>1.2){burst(peb.p.x,gy+.04,peb.p.z,5,0);const[p,g]=spat(peb.p.x,peb.p.z);nHit(1800,2,.06,.3*g,'bandpass',p)}peb.v.y*=-.35;peb.v.x*=.55;peb.v.z*=.55;if(peb.v.length()<.4)peb.on=false}
   pebM.position.copy(peb.p);pebM.rotation.x+=dt*9}
  // drips
@@ -508,7 +573,7 @@ function update(dt){
  for(let i=0;i<NP;i++){const a=pd[i*4];if(a>=1)continue;const t=ptype[i],j=i*3;pd[i*4]=a+dt/pl_[i];
   if(t===0){pv[j]*=1-1.6*dt;pv[j+1]+=(.04-pv[j+1])*dt;pv[j+2]*=1-1.6*dt}else pv[j+1]-=9.8*dt;
   pp[j]+=pv[j]*dt;pp[j+1]+=pv[j+1]*dt;pp[j+2]+=pv[j+2]*dt;
-  if(t>0&&pv[j+1]<0){const gy=Math.max(groundY(pp[j],pp[j+2]),0);if(pp[j+1]<gy){pd[i*4]=1;if(t===2){if(gy<=0){ripple(pp[j],pp[j+2],.15,-.013);burst(pp[j],.02,pp[j+2],2,1,.4)}sfxDrip(pp[j],pp[j+2])}}}
+  if(t>0&&pv[j+1]<0){const gy=Math.max(groundY(pp[j],pp[j+2]),0);if(pp[j+1]<gy){pd[i*4]=1;if(t===2){if(gy<=0){ripple(pp[j],pp[j+2],.15,-.013);burst(pp[j],.02,pp[j+2],2,1,.4);foamAt(pp[j],pp[j+2],3,.03)}sfxDrip(pp[j],pp[j+2])}}}
   if(pd[i*4]>=1)pp[j+1]=-999}
  pg.attributes.position.needsUpdate=true;pg.attributes.aD.needsUpdate=true;
  for(let i=0;i<4;i++)U.uLamp.value[i].w=2.2*(.86+.14*Math.sin(time*11+i*7)*Math.sin(time*5.3+i*2));
@@ -532,10 +597,10 @@ function loop(now){requestAnimationFrame(loop);const dt=Math.min(.05,(now-last)/
  U.uPx.value=H/(2*Math.tan(cam.fov*PI/360));
  if(S.refl){U.uPass.value=1;U.uCamPos.value.set(cam.position.x,-cam.position.y,cam.position.z);uber.uniformsNeedUpdate=uberD.uniformsNeedUpdate=true;renderer.setRenderTarget(rtMirror);renderer.clear();renderer.render(scene,cam)}
  U.uPass.value=0;U.uCamPos.value.copy(cam.position);uber.uniformsNeedUpdate=uberD.uniformsNeedUpdate=true;renderer.setRenderTarget(rtScene);renderer.clear();renderer.render(scene,cam);
- VP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);U.uInvVP.value.copy(VP).invert();
+ VP.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);U.uInvVP.value.copy(VP).invert();U.uVP.value.copy(VP);
  U.tScene.value=rtScene.texture;U.tDepth.value=rtScene.depthTexture;U.tMirror.value=rtMirror.texture;
  pass(volMat,rtVol);U.tVol.value=rtVol.texture;pass(compMat,rtHDR);
- renderer.setRenderTarget(rtHDR);renderer.render(pScene,cam);
+ renderer.setRenderTarget(rtHDR);renderer.clear(false,true,false);if(dDirty){dynG.attributes.aI.needsUpdate=dynG.attributes.aJ.needsUpdate=true;dDirty=false}bubMat.uniformsNeedUpdate=true;renderer.render(pScene,cam);
  let src=rtHDR;for(let i=0;i<5;i++){U.tSrc.value=src.texture;U.uTexel.value.set(1/src.width,1/src.height);pass(downMat,pyr[i]);src=pyr[i]}
  for(let i=4;i>2;i--){U.tSrc.value=pyr[i].texture;U.uTexel.value.set(1/pyr[i].width,1/pyr[i].height);pass(upMat,pyr[i-1])}
  U.tHDR.value=rtHDR.texture;U.tHalf.value=pyr[0].texture;U.tQ.value=pyr[1].texture;U.tBloom.value=pyr[2].texture;pass(finalMat,null);
@@ -569,5 +634,5 @@ for(const c of CT){const r=document.createElement('label');r.className='ctl';con
  else if(c.length>2){el=document.createElement('input');el.type='range';el.min=c[2];el.max=c[3];el.step=.01;el.value=S[c[1]];el.oninput=()=>{S[c[1]]=+el.value}}
  else{el=document.createElement('input');el.type='checkbox';el.checked=S[c[1]];el.onchange=()=>{S[c[1]]=el.checked;if(c[1]==='sound'&&master)master.gain.value=el.checked?.9:0}}
  el.id='q_'+c[1];r.append(el);$('ctls').append(r)}
-window.__sw={S,pl,U,enter:()=>{active=true;intro.classList.add('hide')}};
+window.__sw={S,pl,U,initAudio,get au(){return{AC,BANK}},enter:()=>{active=true;intro.classList.add('hide')}};
 </script></body></html>

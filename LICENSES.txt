@@ -6,3 +6,6 @@ Scanned surface textures (all CC0, public domain):
 - ambientCG (ambientcg.com): Travertine003, Rust004
 
 Library: three.js r170 (MIT), loaded from jsDelivr.
+
+Wall art atlas (tex/decals.webp): painted in code for this project (make_decals.py), original work.
+Sound: generated in the browser at run time (bubble resonance model for water, modal impacts for steps). No recordings used.
