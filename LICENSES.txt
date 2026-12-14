@@ -1,0 +1,8 @@
+Stillwater · Kurhaus Aurelia
+Engine, level, shaders and wall art: original work for this project.
+
+Scanned surface textures (all CC0, public domain):
+- Poly Haven (polyhaven.com): blue_floor_tiles_01, worn_tile_floor, peeling_painted_wall, worn_mossy_plasterwall, worn_planks, concrete_debris
+- ambientCG (ambientcg.com): Travertine003, Rust004
+
+Library: three.js r170 (MIT), loaded from jsDelivr.
